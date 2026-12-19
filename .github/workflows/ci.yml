@@ -27,3 +27,18 @@ jobs:
         run: find . -maxdepth 1 -type f -name '*.js' -print0 | xargs -0 -n 1 node --check
       - name: Regressionstests
         run: node --test tests/*.test.cjs
+
+  browser:
+    name: Browser – Export, Import und Reset
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Playwright und Chromium installieren
+        run: |
+          python3 -m venv "$RUNNER_TEMP/itpraxis-ci"
+          "$RUNNER_TEMP/itpraxis-ci/bin/pip" install --disable-pip-version-check playwright==1.62.0
+          "$RUNNER_TEMP/itpraxis-ci/bin/python" -m playwright install --with-deps chromium
+      - name: Browser-Regressionstest
+        run: |
+          "$RUNNER_TEMP/itpraxis-ci/bin/python" tests/browser-smoke.py

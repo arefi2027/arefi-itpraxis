@@ -41,5 +41,7 @@ find . -maxdepth 1 -type f -name '*.js' -print0 | xargs -0 -n 1 node --check
 ```
 
 GitHub Actions führt diese Prüfungen bei Pull Requests und Änderungen an
-`main` aus. Bei neuen lokalen Lernstand-Schlüsseln muss auch die Liste in
+`main` aus. Zusätzlich wird der Export, Reset und Import in einem echten
+Chromium-Browser mit Playwright getestet (einschließlich alter und ungültiger
+Sicherungsdateien). Bei neuen lokalen Lernstand-Schlüsseln muss auch die Liste in
 `progress-backup.js` aktualisiert und getestet werden.
