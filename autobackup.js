@@ -2,7 +2,7 @@
    The file has the same format as "Export JSON", so the normal import can restore it. */
 (() => {
 'use strict';
-const KEY = 'serverlab.v1', DB = 'arefi-backup', STORE = 'handles', ID = 'progress', FLAG = 'arefi-backup-file';
+const backup = window.ArefiBackup, KEY = backup.KEY, DB = 'arefi-backup', STORE = 'handles', ID = 'progress', FLAG = 'arefi-backup-file';
 const isApp = document.querySelector('meta[name=arefi-desktop]') !== null;
 const lang = () => document.documentElement.lang || 'fa';
 const T = (fa, de, en) => lang() === 'de' ? de : lang() === 'en' ? en : fa;
@@ -38,28 +38,45 @@ async function permission(ask) {
   } catch { return false; }
 }
 
-async function writeNow() {
+let writes = Promise.resolve();
+function writeNow() {
+  clearTimeout(timer);
   timer = null;
-  if (!handle || status !== 'on') return;
-  try {
-    const data = localStorage.getItem(KEY);
-    if (!data) return;
-    const w = await handle.createWritable();
-    await w.write(new Blob([JSON.stringify(JSON.parse(data), null, 2)], { type: 'application/json' }));
-    await w.close();
-    lastSaved = new Date(); lastError = '';
-  } catch (e) {
-    lastError = String(e && e.message || e);
-    status = 'paused';
-  }
-  render();
+  const target = handle;
+  // Serialize writes so a slow older snapshot cannot overwrite a newer one.
+  writes = writes.then(async () => {
+    if (!target || target !== handle || status !== 'on') return;
+    let writer;
+    try {
+      const data = localStorage.getItem(KEY);
+      const state = data ? JSON.parse(data) : window.ServerLabApp.state();
+      const snapshot = backup.snapshot(localStorage, state);
+      writer = await target.createWritable();
+      await writer.write(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
+      await writer.close();
+      if (target === handle) { lastSaved = new Date(); lastError = ''; }
+    } catch (e) {
+      if (writer) { try { await writer.abort(); } catch {} }
+      if (target === handle) {
+        lastError = String(e && e.message || e);
+        status = 'paused';
+      }
+    }
+    render();
+  });
+  return writes;
 }
 function schedule() { if (status === 'on') { clearTimeout(timer); timer = setTimeout(writeNow, 1500); } }
 
 const originalSet = Storage.prototype.setItem;
+const originalRemove = Storage.prototype.removeItem;
 Storage.prototype.setItem = function (k, v) {
   originalSet.call(this, k, v);
-  if (this === window.localStorage && k === KEY) schedule();
+  if (this === window.localStorage && backup.isProgressKey(k)) schedule();
+};
+Storage.prototype.removeItem = function (k) {
+  originalRemove.call(this, k);
+  if (this === window.localStorage && backup.isProgressKey(k)) schedule();
 };
 
 async function setup() {

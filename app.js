@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const {modules,sources,tickets,glossary,commands,competencies,cleanRoom,calculateRoom,roomDefaults,tracks,dependencies,trackFor,missingPrerequisites,recommend,learningMeta,nextReview}=window.LAB;
-const KEY='serverlab.v1',main=document.querySelector('main');
+const backup=window.ArefiBackup,KEY=backup.KEY,main=document.querySelector('main');
 const num=v=>new Intl.NumberFormat(state?.locale==='de'?'de-DE':state?.locale==='en'?'en-GB':'fa-IR').format(v);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mixed=v=>String(v??'').split(/((?:~\/|[\/~$])?[A-Za-z0-9](?:[^\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF«»\n.;!?]|[.;!?](?=[^\s\u0600-\u06FF]))*[A-Za-z0-9)\]+%\/?!]|[A-Za-z0-9])/g).map((s,i)=>{if(!(i%2))return esc(s);let t='';if(s.endsWith(')')&&!s.includes('(')){s=s.slice(0,-1);t=')';}return `<bdi dir="ltr">${esc(s)}</bdi>${esc(t)}`;}).join('');
@@ -32,6 +32,8 @@ function started(m){const s=ms(m);return s.tasks.some(Boolean)||s.answers.some(x
 function total(){return modules.reduce((n,m)=>n+units(m),0);}
 const max=modules.reduce((n,m)=>n+size(m),0);
 function notify(msg){msg=uiLocale()==='fa'?msg:feedback(msg);const el=document.querySelector('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),4000);}
+const say=(fa,en,de)=>uiLocale()==='fa'?fa:tr(en,de);
+function backupError(error){return error.rollbackFailed?say('بازیابی کامل نشد؛ بخشی از داده‌ها ممکن است تغییر کرده باشد. فایل پشتیبان را نگه دار.','Restore failed and some data may have changed. Keep your backup file.','Wiederherstellung fehlgeschlagen; einige Daten könnten geändert worden sein. Bewahre die Sicherungsdatei auf.'):say('ذخیره ممکن نبود. پیشرفت فعلی حفظ شد.','Saving failed. Your current progress was kept.','Speichern fehlgeschlagen. Dein aktueller Lernstand bleibt erhalten.');}
 function persist(next){
  next.updatedAt=new Date().toISOString();
  localStorage.setItem(KEY,JSON.stringify(next));
@@ -147,7 +149,7 @@ function applyLocaleShell(r){
  set('.top-meta',(document.querySelector('meta[name=arefi-desktop]')!==null?tr('Progress saved on this PC','Fortschritt auf diesem PC gespeichert'):tr('Progress saved in this browser','Fortschritt in diesem Browser gespeichert'))+' <span class="pill">'+tr('Private','Privat')+'</span>');
  set('footer','<span>ServerLab / '+tr('Learn by doing','Durch Anwenden lernen')+'</span><span>Windows Server 2025 · Ubuntu 24.04 LTS</span>');
  set('#reset-dialog h2',tr('Reset learning progress?','Lernfortschritt zurücksetzen?'));
- set('#reset-dialog p',tr('This removes local checks, answers, notes, reviews, language work and the room plan. Export a backup first.','Dies löscht lokale Markierungen, Antworten, Notizen, Wiederholungen, Sprachübungen und den Raumplan. Exportiere zuerst eine Sicherung.'));
+ set('#reset-dialog p',tr('This removes all saved learning progress, including courses, exercises and the certificate name. An automatic backup may be overwritten. Export a separate backup first.','Dies löscht den gesamten gespeicherten Lernstand einschließlich Kursen, Übungen und Zertifikatsnamen. Eine automatische Sicherung kann überschrieben werden. Exportiere zuerst eine separate Sicherung.'));
  set('[data-action="close-reset"]',tr('Cancel','Abbrechen'));
  set('[data-action="confirm-reset"]',tr('Reset progress','Fortschritt zurücksetzen'));
  if(lang!=='fa'){const labels={path:navLabels.path,lab:navLabels.lab,praxis:navLabels.praxis,referenz:navLabels.referenz,room:navLabels.room,hardware:navLabels.hardware,wscourse:navLabels.wscourse,lxcourse:navLabels.lxcourse,kurse:navLabels.kurse,kurs:navLabels.kurs,subnetz:navLabels.subnetz,apquiz:navLabels.apquiz,career:navLabels.career,languages:navLabels.languages,desktop:navLabels.desktop,assistant:navLabels.assistant,guide:['Getting started','Einstieg'],inhalt:['Table of contents','Inhaltsverzeichnis'],stoerung:['Troubleshooting handbook','Störungshandbuch'],catalog:['All lessons','Alle Lektionen'],review:['Recall and review','Abruf und Wiederholung'],support:['Everyday support cases','Alltagsfälle im Support'],jobs:['What employers expect','Was Firmen erwarten'],interview:['Applying and interviews','Bewerbung und Interview'],shift:['Support shift training','Schicht-Training'],deutsch:['German for IT jobs','Deutsch im IT-Job'],english:['English for IT jobs','Englisch im IT-Job']};document.querySelector('#page-label').textContent=r.page==='module'?lm(modules[r.i]).title:tr(...(labels[r.page]||navLabels.path));document.title=document.querySelector('#page-label').textContent+' · ServerLab';}
@@ -213,11 +215,11 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-acti
  if(action==='review-rate'){const m=modules.find(x=>x.id===b.dataset.module);if(!m||!completed(m)||!['again','good','easy'].includes(b.dataset.id))return;const s=ms(m);s.review=nextReview(b.dataset.id,s.review?.days||0);save();render();notify(feedback("مرور بعدی: ")+readableDate(s.review.nextAt));}
  if(action==='module')location.hash='mod/'+b.dataset.id;
  if(action==='copy'){const code=b.closest('.command').querySelector('code').textContent;try{await navigator.clipboard.writeText(code);notify(feedback("فرمان کپی شد؛ پیش از اجرا ماشین مقصد را بررسی کن."));}catch{const range=document.createRange();range.selectNodeContents(b.closest('.command').querySelector('code'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);notify(feedback("متن انتخاب شد؛ با Ctrl+C کپی کن."));}}
- if(action==='export'){const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`serverlab-progress-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify(feedback("فایل JSON پیشرفت دریافت شد."));}
+ if(action==='export'){let data,complete=true;try{data=backup.snapshot(localStorage,state);}catch{data=state;complete=false;}const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`serverlab-progress-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify(complete?feedback("فایل JSON پیشرفت دریافت شد."):say("فقط پیشرفت اصلی صادر شد؛ دسترسی به داده‌های جداگانه ممکن نبود.","Only the main progress was exported; separate progress could not be read.","Nur der Hauptlernstand wurde exportiert; weitere Lerndaten konnten nicht gelesen werden."));}
  if(action==='pick-import')document.querySelector('#import-file').click();
  if(action==='reset')document.querySelector('#reset-dialog').showModal();
  if(action==='close-reset')document.querySelector('#reset-dialog').close();
- if(action==='confirm-reset'){const preferredLocale=state.locale;state=initial();state.locale=preferredLocale;save();document.querySelector('#reset-dialog').close();render();notify(feedback("پیشرفت از ابتدا تنظیم شد."));}
+ if(action==='confirm-reset'){const next=initial();next.locale=state.locale;next.updatedAt=new Date().toISOString();try{backup.restore(localStorage,next,backup.emptyExtra());}catch(error){storageOK=false;document.querySelector('#reset-dialog').close();notify(backupError(error));return;}state=next;storageOK=true;document.querySelector('#reset-dialog').close();render();notify(feedback("پیشرفت از ابتدا تنظیم شد."));}
  if(action==='ticket'){const t=tickets.find(x=>x.id===b.dataset.id);if(!t)return;const s=ts(t);if(!s.done&&s.note.trim().length<20){document.querySelector('#ticket-status-'+t.id).textContent=feedback("ابتدا نتیجهٔ آزمون را بنویس؛ دست‌کم ۲۰ نویسه لازم است.");document.querySelector('#tn-'+t.id).focus();return;}s.done=!s.done;save();const y=window.scrollY;render();window.scrollTo(0,y);notify(s.done?feedback("مأموریت با تأیید بررسی خودت ثبت شد."):feedback("مأموریت دوباره باز شد."));}
  if(action==='command-filter'){commandFilter=b.dataset.id;const filter=document.querySelector('#ref-search').value;document.querySelector('#command-list').innerHTML=commandItems(filter);document.querySelectorAll('[data-action="command-filter"]').forEach(x=>{const active=x.dataset.id===commandFilter;x.classList.toggle('active',active);x.setAttribute('aria-pressed',String(active));});}
 });
@@ -243,23 +245,24 @@ document.addEventListener('change',async e=>{const el=e.target;
   const file=el.files[0];
   if(!file)return;
   el.value='';
-  const say=(fa,en,de)=>uiLocale()==='fa'?fa:tr(en,de);
   let imported;
   try{
-   if(file.size>5000000)throw new Error('file size');
-   imported=sanitize(JSON.parse(await file.text()));
+   if(file.size>backup.MAX_BYTES)throw new Error('file size');
+   imported=backup.parse(JSON.parse(await file.text()),sanitize);
   }catch{
    notify(say('یک فایل پشتیبان معتبر انتخاب کن.','Choose a valid progress backup.','Wähle eine gültige Sicherungsdatei.'));
    return;
   }
   if(!el.isConnected||!window.confirm(say('این فایل جایگزین پیشرفت فعلی می‌شود. اگر هنوز نسخهٔ پشتیبان نگرفته‌ای، انصراف بده. ادامه می‌دهی؟','This file replaces your current progress. Cancel if you still need to export a backup. Continue?','Diese Datei ersetzt deinen aktuellen Lernstand. Brich ab, wenn du zuerst eine Sicherung exportieren möchtest. Fortfahren?')))return;
   try{
-   persist(imported);
-  }catch{
-   notify(say('ذخیره ممکن نبود. پیشرفت فعلی حفظ شد.','Saving failed. Your current progress was kept.','Speichern fehlgeschlagen. Dein aktueller Lernstand bleibt erhalten.'));
+   imported.state.updatedAt=new Date().toISOString();
+   backup.restore(localStorage,imported.state,imported.extra);
+  }catch(error){
+   storageOK=false;
+   notify(backupError(error));
    return;
   }
-  state=imported;
+  state=imported.state;
   storageOK=true;
   render();
   document.querySelector('[data-action="pick-import"]')?.focus();
