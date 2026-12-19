@@ -2,39 +2,91 @@ name: Release veröffentlichen
 on:
   push:
     branches: [release-assets]
+  pull_request:
+    branches: [release-assets]
+
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
+  checks:
+    name: Release-Validierung testen
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Prüfsummen kontrollieren
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release-assets'
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Quell-Commit und Artefakte kontrollieren
+        id: provenance
+        shell: bash
         run: |
-          cd files
-          python3 - <<'PY'
-          import json, hashlib, os
-          v = json.load(open('version.json'))
-          for k, d in v['downloads'].items():
-              f = os.path.basename(d['url'])
-              h = hashlib.sha256(open(f, 'rb').read()).hexdigest()
-              assert h == d['sha256'], f'{f}: Prüfsumme stimmt nicht'
-              print('ok', f)
-          PY
-      - name: Release anlegen
+          set -euo pipefail
+          SOURCE=$(python3 scripts/verify-release.py --source files)
+          git fetch --no-tags --depth=1 origin "$SOURCE"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE"
+          git show "$SOURCE:version.json" > "$RUNNER_TEMP/source-version.json"
+          python3 scripts/verify-release.py files "$RUNNER_TEMP/source-version.json"
+          V=$(python3 -c "import json;print(json.load(open('files/version.json'))['version'])")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
+      - name: Release anlegen oder unveränderte Vorabversion freigeben
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.provenance.outputs.version }}
+          SOURCE: ${{ steps.provenance.outputs.source }}
+        shell: bash
         run: |
-          V=$(python3 -c "import json;print(json.load(open('files/version.json'))['version'])")
-          if gh release view "v$V" >/dev/null 2>&1; then
+          set -euo pipefail
+          TAG="v$V"
+          ASSETS=(files/*.exe files/*.zip files/*.deb files/*.tar.gz files/version.json files/version.json.sig files/SOURCE_COMMIT files/WEBAPP.sha256)
+          # Never move an existing tag. Compare its resolved commit even for annotated tags.
+          TAG_EXISTS=false
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then
+            TAG_EXISTS=true
+            git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
+            test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$SOURCE" || {
+              echo "::error::Existing tag $TAG points to a different source commit."
+              exit 1
+            }
+          else
+            STATUS=$?
+            test "$STATUS" -eq 2 || { echo "::error::Tag lookup failed."; exit 1; }
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Promotion is allowed only if the existing downloaded assets match the reviewed files.
+            test "$TAG_EXISTS" = true || { echo "::error::Existing release has no tag."; exit 1; }
+            DEST=$(mktemp -d)
+            for asset in "${ASSETS[@]}"; do basename "$asset"; done | sort > "$DEST/expected.txt"
+            gh release view "$TAG" --json assets --jq '.assets[].name' | sort > "$DEST/actual.txt"
+            cmp "$DEST/expected.txt" "$DEST/actual.txt"
+            for asset in "${ASSETS[@]}"; do
+              gh release download "$TAG" --pattern "$(basename "$asset")" --dir "$DEST"
+              cmp "$asset" "$DEST/$(basename "$asset")"
+            done
             if [ ! -f files/PRERELEASE ]; then
-              gh release edit "v$V" --prerelease=false --latest --notes-file files/NOTES.md
-              echo "v$V ist jetzt die offizielle Version"
+              gh release edit "$TAG" --prerelease=false --latest --notes-file files/NOTES.md
             else
-              echo "v$V existiert bereits"
+              echo "$TAG is already available; no files or tag changed."
             fi
             exit 0
           fi
-          PRE=""; [ -f files/PRERELEASE ] && PRE="--prerelease"
-          gh release create "v$V" $PRE --target main --title "Arefi ITPraxis $V" --notes-file files/NOTES.md \
-            files/*.exe files/*.zip files/*.deb files/*.tar.gz files/version.json files/version.json.sig
+          PRE=()
+          [ ! -f files/PRERELEASE ] || PRE=(--prerelease)
+          if [ "$TAG_EXISTS" = false ]; then
+            git push origin "$SOURCE:refs/tags/$TAG"
+          fi
+          git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$SOURCE"
+          gh release create "$TAG" "${PRE[@]}" --verify-tag --title "Arefi ITPraxis $V" --notes-file files/NOTES.md "${ASSETS[@]}"
